@@ -1,4 +1,4 @@
-use sc_api::ScClient;
+use sc_api::client::ScClient;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -9,12 +9,10 @@ async fn main() -> Result<(), sc_api::error::Error> {
         )
         .init();
 
-    let mut client = ScClient::new(None)?;
-    let client_id = client.fetch_client_id().await?;
-    tracing::info!(%client_id, "Initialized client");
-
-    let results = client.search("lofi", 2).await?;
-    //tracing::info!(count = results.collection.len(), "Search completed");
+    let client = ScClient::builder()
+        .user_agent(sc_api::USER_AGENT)?
+        .build()?;
+    client.fetch_client_id().await?;
 
     Ok(())
 }
