@@ -1,3 +1,4 @@
+use reqwest::header::{InvalidHeaderName, InvalidHeaderValue};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -10,4 +11,6 @@ pub enum Error {
     RegexError(#[from] regex::Error),
     #[error("Serde json error: {0}")]
     SerdeJsonError(#[from] serde_json::Error),
+    #[error("Header value error: {0}")]
+    HeaderValueError(#[from] InvalidHeaderValue),
 }

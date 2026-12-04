@@ -1,11 +1,10 @@
-use crate::{API_BASE_URL, ID_RE, SCRIPT_RE};
+use crate::{API_BASE_URL, ID_RE, SCRIPT_RE, endpoints::Endpoint};
 use std::sync::RwLock;
 
 use reqwest::{
     Client, Proxy,
     header::{AUTHORIZATION, HeaderMap, HeaderValue, IntoHeaderName, USER_AGENT},
 };
-use serde::de::DeserializeOwned;
 
 use crate::error::Error;
 
@@ -51,24 +50,25 @@ impl ScClient {
             .ok_or(Error::ClientIDNotFOund)
     }
 
-    #[tracing::instrument(skip(self, query), fields(endpoint = %endpoint), err)]
-    pub(crate) async fn get_json<T>(
-        &self,
-        endpoint: &str,
-        query: &[(&str, &str)],
-    ) -> Result<T, Error>
-    where
-        T: DeserializeOwned,
-    {
-        let url = if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+    fn generate_url(endpoint: &str) -> String {
+        if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
             endpoint.to_string()
         } else {
             format!("{API_BASE_URL}{endpoint}")
-        };
-        let mut req = self.http.get(&url).query(query);
-        let client_id = self.client_id()?;
+        }
+    }
 
-        if !url.contains("client_id=") {
+    // #[tracing::instrument(skip(self), fields(endpoint = %endpoint), err)]
+    pub(crate) async fn get_json<E>(&self, endpoint: E) -> Result<E::Response, Error>
+    where
+        E: Endpoint,
+    {
+        let url = Self::generate_url(E::ENDPOINT);
+
+        let mut req = self.http.get(&url).query(&endpoint.query());
+
+        if E::NEED_CLIENT_ID {
+            let client_id = self.client_id()?;
             req = req.query(&[("client_id", client_id.as_str())]);
         }
 
@@ -78,11 +78,11 @@ impl ScClient {
         tracing::debug!(%status, "HTTP response received");
 
         let response = response.error_for_status()?;
-        let text = response.text().await?;
+        let json = response.json::<E::Response>().await?;
 
-        tracing::trace!("Got a json response: {:#?}", text);
+        tracing::trace!("Got a json response: {:#?}", json);
 
-        Ok(serde_json::from_str::<T>(&text)?)
+        Ok(json)
     }
 }
 
@@ -108,25 +108,23 @@ impl ScClientBuilder {
         self
     }
 
-    pub fn oauth_token(mut self, token: &str) -> Result<Self, crate::error::Error> {
-        self.insert_header(AUTHORIZATION, &format!("OAuth {token}"))?;
-        Ok(self)
+    pub fn oauth_token(self, token: &str) -> Result<Self, crate::error::Error> {
+        self.insert_header(AUTHORIZATION, &format!("OAuth {token}"))
     }
 
-    pub fn user_agent(mut self, agent: &str) -> Result<Self, crate::error::Error> {
-        self.insert_header(USER_AGENT, agent)?;
-        Ok(self)
+    pub fn user_agent(self, agent: &str) -> Result<Self, crate::error::Error> {
+        self.insert_header(USER_AGENT, agent)
     }
 
     fn insert_header(
-        &mut self,
+        mut self,
         key: impl IntoHeaderName,
         val: &str,
-    ) -> Result<(), crate::error::Error> {
+    ) -> Result<Self, crate::error::Error> {
         let mut val = HeaderValue::from_str(val)?;
         val.set_sensitive(true);
         self.headers.insert(key, val);
-        Ok(())
+        Ok(self)
     }
 
     pub fn build(self) -> Result<ScClient, crate::error::Error> {
