@@ -1,10 +1,12 @@
 use crate::{API_BASE_URL, ID_RE, SCRIPT_RE, endpoints::Endpoint};
 use std::sync::RwLock;
 
+use bytes::Bytes;
 use reqwest::{
-    Client, Proxy,
+    Client, Proxy, Response,
     header::{AUTHORIZATION, HeaderMap, HeaderValue, IntoHeaderName, USER_AGENT},
 };
+use tracing::Level;
 
 use crate::error::Error;
 
@@ -58,21 +60,44 @@ impl ScClient {
         }
     }
 
-    // #[tracing::instrument(skip(self), fields(endpoint = %endpoint), err)]
-    pub(crate) async fn get_json<E>(&self, endpoint: E) -> Result<E::Response, Error>
-    where
-        E: Endpoint,
-    {
-        let url = Self::generate_url(E::ENDPOINT);
+    //NOTE ONLY FOR DEBUG, REMOVE LATER
+    pub async fn raw_get(&self, url: &str, query: &[(&str, &str)]) -> Result<Response, Error> {
+        let client_id = self.client_id().unwrap();
+        let res = self
+            .http
+            .get(url)
+            .query(&[("client_id", client_id.as_str())])
+            .send()
+            .await?;
+        Ok(res)
+    }
+    #[tracing::instrument(skip(self), fields(endpoint = %endpoint), ret,level=Level::TRACE)]
+    async fn get(
+        &self,
+        endpoint: &str,
+        query: Vec<(String, String)>,
+        need_client_id: bool,
+    ) -> Result<Response, Error> {
+        let url = Self::generate_url(endpoint);
 
-        let mut req = self.http.get(&url).query(&endpoint.query());
+        let mut req = self.http.get(&url).query(&query);
 
-        if E::NEED_CLIENT_ID {
+        if need_client_id {
             let client_id = self.client_id()?;
             req = req.query(&[("client_id", client_id.as_str())]);
         }
 
         let response = req.send().await?;
+        Ok(response)
+    }
+
+    pub(crate) async fn get_json<E>(&self, endpoint: E) -> Result<E::Response, Error>
+    where
+        E: Endpoint,
+    {
+        let endpoint_url = endpoint.endpoint();
+        let query = endpoint.query();
+        let response = self.get(endpoint_url, query, E::NEED_CLIENT_ID).await?;
         let status = response.status();
 
         tracing::debug!(%status, "HTTP response received");
@@ -83,6 +108,27 @@ impl ScClient {
         tracing::trace!("Got a json response: {:#?}", json);
 
         Ok(json)
+    }
+
+    pub(crate) async fn get_text(&self, url: &str) -> Result<String, Error> {
+        let response = self.http.get(url).send().await?;
+        let status = response.status();
+        tracing::debug!(%status, "HTTP response received");
+        let response = response.error_for_status()?;
+        let text = response.text().await?;
+        Ok(text)
+    }
+
+    pub async fn get_bytes(&self, url: &str, need_client_id: bool) -> Result<Bytes, Error>
+where {
+        let response = self.get(url, vec![], need_client_id).await?;
+        let status = response.status();
+
+        tracing::debug!(%status, "HTTP response received");
+
+        let response = response.error_for_status()?;
+        let bytes = response.bytes().await?;
+        Ok(bytes)
     }
 }
 

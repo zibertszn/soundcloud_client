@@ -8,3 +8,8 @@ sc-api = {path = "../crates/sc-api"}
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+dotenvy = "0.15"
+bytes = "1.12.2"
+serde = "1.0.229"
+serde_json = "1.0.154"
+m3u8-parser = "0.19.0"
